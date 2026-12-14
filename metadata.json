@@ -1,0 +1,8 @@
+{
+  "name": "AfriScholar",
+  "description": "Curated global scholarships, fellowships, internships, and academic exchange programs for African students.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

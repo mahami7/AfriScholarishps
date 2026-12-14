@@ -1,0 +1,155 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'mohaah.ed05@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidStringList(listVal, maxItems, minItems) {
+      return listVal is list
+        && listVal.size() >= minItems
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 400));
+    }
+
+    function isValidScholarship(data) {
+      let requiredKeys = [
+        'title', 'provider', 'category', 'hostCountry', 'region', 'imageUrl',
+        'studyLevels', 'fundingType', 'stipendDisplay', 'annualValueUsd',
+        'deadlineDate', 'deadlineLabel', 'eligibilityScope', 'languagePolicy',
+        'fieldsOfStudy', 'summary', 'benefits', 'eligibilityCriteria',
+        'requiredDocuments', 'applicationSteps', 'officialUrl',
+        'isPublished', 'createdBy', 'createdAt', 'updatedAt'
+      ];
+      let allowedKeys = [
+        'title', 'provider', 'category', 'hostCountry', 'region', 'imageUrl',
+        'studyLevels', 'fundingType', 'stipendDisplay', 'annualValueUsd',
+        'deadlineDate', 'deadlineLabel', 'eligibilityScope', 'languagePolicy',
+        'fieldsOfStudy', 'summary', 'benefits', 'eligibilityCriteria',
+        'requiredDocuments', 'applicationSteps', 'officialUrl',
+        'isPublished', 'featured', 'createdBy', 'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasAll(requiredKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 180
+        && data.provider is string && data.provider.size() >= 2 && data.provider.size() <= 160
+        && data.category is string && data.category in ['scholarship', 'fellowship', 'internship', 'exchange']
+        && data.hostCountry is string && data.hostCountry.size() >= 2 && data.hostCountry.size() <= 100
+        && data.region is string && data.region in ['Europe', 'United Kingdom', 'North America', 'Asia', 'Intra-Africa', 'Oceania']
+        && data.imageUrl is string && data.imageUrl.size() <= 300
+        && isValidStringList(data.studyLevels, 5, 1)
+        && data.fundingType is string && data.fundingType in ['Fully Funded', 'Tuition + Stipend', 'Partial Funding']
+        && data.stipendDisplay is string && data.stipendDisplay.size() >= 1 && data.stipendDisplay.size() <= 100
+        && (data.annualValueUsd is int || data.annualValueUsd is float) && data.annualValueUsd >= 0 && data.annualValueUsd <= 1000000
+        && data.deadlineDate is string && data.deadlineDate.size() == 10 && data.deadlineDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.deadlineLabel is string && data.deadlineLabel.size() >= 2 && data.deadlineLabel.size() <= 60
+        && data.eligibilityScope is string && data.eligibilityScope in ['All African Countries', 'Sub-Saharan Africa', 'Commonwealth Africa', 'AU Member States', 'Francophone Africa']
+        && data.languagePolicy is string && data.languagePolicy in ['No IELTS Required', 'MOI Accepted', 'IELTS / TOEFL Required', 'French or English']
+        && isValidStringList(data.fieldsOfStudy, 12, 1)
+        && data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 800
+        && isValidStringList(data.benefits, 12, 1)
+        && isValidStringList(data.eligibilityCriteria, 12, 1)
+        && isValidStringList(data.requiredDocuments, 12, 1)
+        && isValidStringList(data.applicationSteps, 12, 1)
+        && data.officialUrl is string && data.officialUrl.size() >= 8 && data.officialUrl.size() <= 400 && data.officialUrl.matches('^https?://.+')
+        && data.isPublished is bool
+        && (!('featured' in data) || data.featured is bool)
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogState(data) {
+      return data.keys().hasAll(['seeded', 'seededBy', 'seededAt'])
+        && data.keys().hasOnly(['seeded', 'seededBy', 'seededAt'])
+        && data.seeded is bool
+        && data.seededBy is string && data.seededBy == request.auth.uid && data.seededBy.size() <= 128
+        && data.seededAt is timestamp && data.seededAt == request.time;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['email', 'addedBy', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.addedBy is string && data.addedBy == request.auth.uid && data.addedBy.size() <= 128
+        && data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    // 4. Collection Rules
+    match /scholarships/{scholarshipId} {
+      allow get: if isValidId(scholarshipId) && (existing().isPublished == true || isAdmin());
+      allow list: if resource.data.isPublished == true || isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(scholarshipId)
+        && isValidScholarship(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(scholarshipId)
+        && isValidScholarship(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'provider', 'category', 'hostCountry', 'region', 'imageUrl',
+          'studyLevels', 'fundingType', 'stipendDisplay', 'annualValueUsd',
+          'deadlineDate', 'deadlineLabel', 'eligibilityScope', 'languagePolicy',
+          'fieldsOfStudy', 'summary', 'benefits', 'eligibilityCriteria',
+          'requiredDocuments', 'applicationSteps', 'officialUrl',
+          'isPublished', 'featured', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(scholarshipId);
+    }
+
+    match /catalogState/{stateId} {
+      allow get: if isValidId(stateId) && stateId == 'config';
+      allow list: if false;
+      allow create: if isAdmin() && stateId == 'config' && isValidCatalogState(incoming());
+      allow update: if isAdmin() && stateId == 'config' && isValidCatalogState(incoming());
+      allow delete: if false;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && isVerifiedUser() && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminUid) && isValidAdminUser(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminUid) && adminUid != request.auth.uid;
+    }
+  }
+}
